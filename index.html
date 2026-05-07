@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>訂單查詢系統</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .loader {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #3b82f6;
+            border-radius: 50%;
+            width: 20px;
+            height: 20px;
+            animation: spin 1s linear infinite;
+            display: inline-block;
+            vertical-align: middle;
+            margin-right: 8px;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen flex items-center justify-center p-4 font-sans">
+
+
+    <div class="bg-white rounded-xl shadow-lg p-6 w-full max-w-md">
+        <!-- 標題區塊 -->
+        <div class="text-center mb-6">
+            <h1 class="text-2xl font-bold text-gray-800">客戶訂單查詢</h1>
+            <p class="text-sm text-gray-500 mt-1">請輸入客戶姓名以查詢最新訂單狀態</p>
+        </div>
+
+
+        <!-- 查詢表單區塊 (改回由 JS 接管，以發送標準 JSON 並保留在當前頁面) -->
+        <div class="space-y-4">
+            <div>
+                <label for="userName" class="block text-sm font-medium text-gray-700 mb-1">客戶姓名</label>
+                <input type="text" id="userName" placeholder="例如：馮莉婷"
+                    class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all">
+            </div>
+           
+            <button id="searchBtn" onclick="submitQuery()"
+                class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 px-4 rounded-lg transition-colors flex justify-center items-center">
+                <span id="btnText">送出查詢</span>
+                <div id="btnLoader" class="loader hidden"></div>
+            </button>
+        </div>
+
+
+        <!-- 錯誤訊息提示區塊 -->
+        <div id="errorMessage" class="hidden mt-4 p-3 border rounded-lg text-sm text-left whitespace-pre-wrap">
+        </div>
+
+
+        <!-- 結果顯示區塊 -->
+        <div id="resultCard" class="hidden mt-6 pt-6 border-t border-gray-200">
+            <h2 class="text-lg font-bold text-gray-800 mb-4 flex items-center">
+                <svg class="w-5 h-5 text-green-500 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                查詢結果
+            </h2>
+           
+            <div class="bg-gray-50 rounded-lg p-4 space-y-3 text-sm">
+                <div class="flex justify-between border-b border-gray-200 pb-2">
+                    <span class="text-gray-500">訂單 ID</span>
+                    <span class="font-medium text-gray-900" id="resOrderId">-</span>
+                </div>
+                <div class="flex justify-between border-b border-gray-200 pb-2">
+                    <span class="text-gray-500">客戶姓名</span>
+                    <span class="font-medium text-gray-900" id="resCustomerName">-</span>
+                </div>
+                <div class="flex justify-between border-b border-gray-200 pb-2">
+                    <span class="text-gray-500">客戶 ID</span>
+                    <span class="font-medium text-gray-900" id="resCustomerId">-</span>
+                </div>
+                <div class="flex justify-between border-b border-gray-200 pb-2">
+                    <span class="text-gray-500">產品名稱</span>
+                    <span class="font-medium text-gray-900" id="resProductName">-</span>
+                </div>
+                <div class="flex justify-between border-b border-gray-200 pb-2">
+                    <span class="text-gray-500">訂購日期</span>
+                    <span class="font-medium text-gray-900" id="resOrderDate">-</span>
+                </div>
+                <div class="flex justify-between pt-1">
+                    <span class="text-gray-500 font-medium">訂單金額</span>
+                    <span class="font-bold text-blue-600 text-base" id="resAmount">-</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+
+    <script>
+        // 您的目標 Webhook
+        const targetWebhook = 'https://qemk1oij.roamerhost.com/webhook-test/e0f72738-ade0-4ae1-aa85-6127e6f54cc7';
+       
+        // 【關鍵解法】：透過 corsproxy.io 這個中介伺服器幫我們轉發 POST 請求，徹底繞開瀏覽器的 CORS 限制
+        const proxyUrl = 'https://corsproxy.io/?' + encodeURIComponent(targetWebhook);
+
+
+        // 監聽 Enter 鍵
+        document.getElementById('userName').addEventListener('keypress', function (e) {
+            if (e.key === 'Enter') submitQuery();
+        });
+
+
+        async function submitQuery() {
+            const nameInput = document.getElementById('userName').value.trim();
+            const btnText = document.getElementById('btnText');
+            const btnLoader = document.getElementById('btnLoader');
+            const searchBtn = document.getElementById('searchBtn');
+            const resultCard = document.getElementById('resultCard');
+            const errorMessage = document.getElementById('errorMessage');
+
+
+            // 初始化狀態
+            resultCard.classList.add('hidden');
+            errorMessage.classList.add('hidden');
+
+
+            if (!nameInput) {
+                showError('請輸入客戶姓名', 'red');
+                return;
+            }
+
+
+            // 切換為載入中狀態
+            btnText.textContent = '查詢中...';
+            btnLoader.classList.remove('hidden');
+            searchBtn.disabled = true;
+            searchBtn.classList.add('opacity-75', 'cursor-not-allowed');
+
+
+            try {
+                // 透過 Proxy 發送 POST 請求，確保能發出 JSON 格式
+                const response = await fetch(proxyUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json'
+                    },
+                    body: JSON.stringify({ "查詢姓名": nameInput })
+                });
+
+
+                // 處理伺服器狀態碼
+                if (response.status === 404) {
+                    throw new Error('找不到 Webhook。如果您使用的是 n8n 測試節點，請確認您已經點擊了「Listen for test event」。');
+                }
+                if (!response.ok) {
+                    throw new Error(`伺服器回應錯誤 (狀態碼: ${response.status})`);
+                }
+
+
+                // 讀取回傳內容
+                const rawText = await response.text();
+                if (!rawText || rawText.trim() === '') {
+                    throw new Error('Webhook 已經成功接收資料，但沒有回傳結果。\n請檢查 Webhook 設定中是否有回傳 JSON 的節點。');
+                }
+
+
+                let data;
+                try {
+                    data = JSON.parse(rawText);
+                } catch (e) {
+                    throw new Error(`Webhook 回傳的不是 JSON 格式。\n伺服器回傳內容：${rawText}`);
+                }
+               
+                const record = Array.isArray(data) ? data[0] : data;
+                if (!record || Object.keys(record).length === 0) {
+                    throw new Error('查無此資料或回傳資料為空。');
+                }
+
+
+                // 成功取得資料，更新介面
+                document.getElementById('resOrderId').textContent = record['訂單 ID'] || 'N/A';
+                document.getElementById('resCustomerName').textContent = record['客戶姓名'] || 'N/A';
+                document.getElementById('resCustomerId').textContent = record['客戶 ID'] || 'N/A';
+                document.getElementById('resProductName').textContent = record['產品名稱'] || 'N/A';
+                document.getElementById('resOrderDate').textContent = record['訂購日期'] || 'N/A';
+                document.getElementById('resAmount').textContent = record['訂單金額 (TWD)'] || 'N/A';
+
+
+                resultCard.classList.remove('hidden');
+
+
+            } catch (error) {
+                console.log('查詢錯誤:', error.message);
+                showError('⚠️ 發生錯誤：\n' + error.message, 'red');
+            } finally {
+                // 恢復按鈕狀態
+                btnText.textContent = '送出查詢';
+                btnLoader.classList.add('hidden');
+                searchBtn.disabled = false;
+                searchBtn.classList.remove('opacity-75', 'cursor-not-allowed');
+            }
+        }
+
+
+        function showError(msg, color) {
+            const errorMessage = document.getElementById('errorMessage');
+            errorMessage.className = `mt-4 p-3 border rounded-lg text-sm text-left whitespace-pre-wrap bg-${color}-50 border-${color}-200 text-${color}-600`;
+            errorMessage.textContent = msg;
+            errorMessage.classList.remove('hidden');
+        }
+    </script>
+</body>
+</html>
